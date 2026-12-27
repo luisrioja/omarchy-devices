@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+# devices-camera-power — switch a USB camera (or capture card) off and on.
+#
+# Switching a camera off de-authorizes its USB video interfaces: the kernel
+# unbinds uvcvideo, its /dev/video* nodes go away, and no app (browser, Zoom,
+# OBS, PipeWire) can see it any more. Its other interfaces, such as a capture
+# card's audio, keep working. The choice is remembered, and the udev rule
+# (etc/udev/rules.d/90-devices-camera-power.rules) applies it again whenever
+# the device is plugged in or the machine boots.
+#
+#   devices-camera-power status            print the cameras that are switched off (vid:pid)
+#   devices-camera-power off <vid:pid>     switch every camera with that USB id off, remember it
+#   devices-camera-power on <vid:pid>      switch it back on, forget it
+#   devices-camera-power apply             re-apply the remembered state (udev / boot)
+#
+# Needs root for off/on/apply (writes to /sys). The Devices bar panel calls it
+# with `sudo -n`; see etc/sudoers.d/devices-camera-power (%wheel, no password).
+# sudo resets the environment; the CAMERA_POWER_* variables below are for tests.
+# It takes no paths: the only argument it accepts is a USB id such as 07ca:1513.
+set -uo pipefail
+
+STATE=${CAMERA_POWER_STATE:-/var/lib/devices-camera-power/off}
+USB=${CAMERA_POWER_USB:-/sys/bus/usb/devices}
+PROBE=${CAMERA_POWER_PROBE:-/sys/bus/usb/drivers_probe}
+
+valid_id() { [[ ${1:-} =~ ^[0-9a-f]{4}:[0-9a-f]{4}$ ]]; }
+
+remembered() {
+  [ -r "$STATE" ] || return 0
+  local line
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%%#*}
+    line=${line//[[:space:]]/}
+    valid_id "$line" && printf '%s\n' "$line"
+  done < "$STATE"
+}
+
+is_remembered() { remembered | grep -qx -- "$1"; }
+
+# USB device directories (1-2.4.1.2, not interfaces like 1-2.4.1.2:1.0) whose
+# vendor:product is $1.
+devices_with_id() {
+  local d vid pid
+  for d in "$USB"/*; do
+    case ${d##*/} in *:*|usb*) continue ;; esac
+    [ -r "$d/idVendor" ] && [ -r "$d/idProduct" ] || continue
+    vid=$(<"$d/idVendor") pid=$(<"$d/idProduct")
+    [ "$vid:$pid" = "$1" ] && printf '%s\n' "$d"
+  done
+}
+
+# Video-class (0e) interfaces of a USB device directory.
+video_interfaces() {
+  local dev=$1 i
+  for i in "$dev"/"${dev##*/}":*; do
+    [ -r "$i/bInterfaceClass" ] && [ "$(<"$i/bInterfaceClass")" = "0e" ] && printf '%s\n' "$i"
+  done
+}
+
+write_authorized() {
+  [ "$(<"$1/authorized")" = "$2" ] && return 0
+  printf '%s' "$2" 2>/dev/null >"$1/authorized" && return 0
+  echo "devices-camera-power: could not write $1/authorized" >&2
+  return 1
+}
+
+# A camera is working when every video interface is authorized and bound.
+# (uvcvideo binds the control interface and claims the streaming ones itself.)
+video_working() {
+  local intf
+  for intf in "$@"; do
+    [ "$(<"$intf/authorized")" = 1 ] && [ -e "$intf/driver" ] || return 1
+  done
+}
+
+# Switch the video interfaces of every device with USB id $1 off (0) or on (1).
+# Succeeds only if at least one device was found and every write worked.
+set_authorized() {
+  local id=$1 value=$2 dev intf found=0 failed=0
+  local -a intfs
+  while IFS= read -r dev; do
+    [ -n "$dev" ] || continue
+    mapfile -t intfs < <(video_interfaces "$dev")
+    ((${#intfs[@]})) || continue
+    found=1
+    if [ "$value" = 0 ]; then
+      for intf in "${intfs[@]}"; do write_authorized "$intf" 0 || failed=1; done
+      continue
+    fi
+    video_working "${intfs[@]}" && continue
+    # uvcvideo has to find every streaming interface authorized when it probes
+    # the control interface, or it binds without a video device ("No streaming
+    # interface found"). So: off first (also undoing such a half-bound camera),
+    # then every interface on, and only then probe; an authorized interface is
+    # not probed by itself.
+    for intf in "${intfs[@]}"; do write_authorized "$intf" 0 || failed=1; done
+    for intf in "${intfs[@]}"; do write_authorized "$intf" 1 || failed=1; done
+    for intf in "${intfs[@]}"; do printf '%s' "${intf##*/}" 2>/dev/null >"$PROBE"; done
+  done < <(devices_with_id "$id")
+  ((found)) || { echo "devices-camera-power: no camera with USB id $id is plugged in" >&2; return 1; }
+  ((!failed))
+}
+
+remember() {
+  local id=$1 keep=$2 tmp
+  install -d -m 0755 "${STATE%/*}" || return 1
+  tmp=$(mktemp "${STATE}.XXXXXX") || return 1
+  { remembered | grep -vx -- "$id"; [ "$keep" = 1 ] && printf '%s\n' "$id"; } | sort -u >"$tmp"
+  chmod 0644 "$tmp" && mv -f "$tmp" "$STATE"
+}
+
+cmd=${1:-status}
+case "$cmd" in
+  status)
+    remembered
+    ;;
+  off|on)
+    id=${2:-}
+    id=${id,,}
+    valid_id "$id" || { echo "usage: devices-camera-power $cmd <vid:pid>   (e.g. 07ca:1513)" >&2; exit 2; }
+    [ "$(id -u)" -eq 0 ] || { echo "devices-camera-power: needs root (sudo)" >&2; exit 1; }
+    if [ "$cmd" = off ]; then
+      # Only a camera that is here can be switched off, so a mistyped id is
+      # never remembered.
+      [ -n "$(devices_with_id "$id")" ] || { echo "devices-camera-power: no camera with USB id $id is plugged in" >&2; exit 1; }
+      remember "$id" 1 && set_authorized "$id" 0
+    else
+      # Forget it first: even if it is unplugged now, it comes back on next time.
+      remember "$id" 0 || exit 1
+      [ -n "$(devices_with_id "$id")" ] || exit 0
+      set_authorized "$id" 1
+    fi
+    ;;
+  apply)
+    [ "$(id -u)" -eq 0 ] || { echo "devices-camera-power: needs root (sudo)" >&2; exit 1; }
+    status=0
+    while IFS= read -r id; do
+      [ -n "$id" ] || continue
+      # Unplugged cameras are not an error here.
+      [ -n "$(devices_with_id "$id")" ] || continue
+      set_authorized "$id" 0 || status=1
+    done < <(remembered)
+    exit $status
+    ;;
+  *)
+    echo "usage: devices-camera-power {status|off <vid:pid>|on <vid:pid>|apply}" >&2
+    exit 2
+    ;;
+esac

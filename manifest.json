@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "luisrioja.devices",
+  "name": "Devices",
+  "version": "1.0.0",
+  "author": "Luis Rioja",
+  "license": "MIT",
+  "description": "Pick the default microphone and camera, and switch cameras or capture cards off so apps stop grabbing them",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "Panel.qml" },
+  "barWidget": {
+    "displayName": "Devices",
+    "description": "Default microphone and camera, and cameras on or off",
+    "category": "Media",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

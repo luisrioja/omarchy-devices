@@ -1,0 +1,18 @@
+{
+  "title": "Dispositivos",
+  "tooltip": "Micrófono y cámara",
+  "hero.noCamera": "Sin cámara predeterminada",
+  "section.microphone": "MICRÓFONO",
+  "section.camera": "CÁMARA",
+  "mic.none": "No hay micrófonos",
+  "camera.none": "No hay cámaras",
+  "camera.default": "Predeterminada",
+  "camera.off": "Apagada · oculta para todas las apps",
+  "camera.unavailable": "Todavía no disponible",
+  "switch.on": "Encender",
+  "switch.off": "Apagar para todas las apps",
+  "hint": "Enter · predeterminado     ← → · apagar / encender cámara",
+  "backend.missing": "Para apagar cámaras, ejecuta install.sh en ~/.config/omarchy/plugins/luisrioja.devices",
+  "error.off": "No se pudo apagar %1. Revisa la instalación (install.sh).",
+  "error.on": "No se pudo encender %1. Revisa la instalación (install.sh)."
+}

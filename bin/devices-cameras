@@ -1,0 +1,148 @@
+#!/usr/bin/python3 -I
+"""List cameras for the Devices panel, as one line of JSON.
+
+Every USB camera or capture card (a USB device with a video-class interface)
+is listed, switched on or off, together with the cameras PipeWire knows that
+are not USB (a virtual camera, say). Each entry:
+
+  key        stable id for the panel's rows
+  name       product name
+  usb        "vid:pid" (USB cameras only; what devices-camera-power takes)
+  on         false when its video interfaces are de-authorized (or half-bound)
+  node       PipeWire node id of its video source, or null when it has none
+  isDefault  whether that node is PipeWire's default video source
+
+Runs as the user and only reads: /sys and `pw-dump`.
+"""
+
+import json
+import os
+import re
+import subprocess
+
+USB = "/sys/bus/usb/devices"
+V4L = "/sys/class/video4linux"
+HELPER = "/usr/local/bin/devices-camera-power"
+NAME_MAX = 80
+
+
+def read(path, default=""):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read().strip()
+    except OSError:
+        return default
+
+
+def clean(text):
+    # Device-supplied strings: printable, one line, bounded.
+    text = "".join(ch for ch in str(text) if ch.isprintable())
+    return re.sub(r"\s+", " ", text).strip()[:NAME_MAX]
+
+
+def usb_cameras():
+    cams = {}
+    try:
+        entries = sorted(os.listdir(USB))
+    except OSError:
+        return cams
+    for dev in entries:
+        if ":" in dev or dev.startswith("usb"):
+            continue
+        base = os.path.join(USB, dev)
+        vid, pid = read(base + "/idVendor"), read(base + "/idProduct")
+        if not re.fullmatch(r"[0-9a-f]{4}", vid) or not re.fullmatch(r"[0-9a-f]{4}", pid):
+            continue
+        video = [i for i in entries
+                 if i.startswith(dev + ":") and read(os.path.join(USB, i, "bInterfaceClass")) == "0e"]
+        if not video:
+            continue
+        # On means working: every video interface authorized and bound (uvcvideo
+        # claims the streaming interfaces itself). A half-bound camera reads as
+        # off, so its switch turns it on properly.
+        on = all(read(os.path.join(USB, i, "authorized"), "1") == "1"
+                 and os.path.exists(os.path.join(USB, i, "driver")) for i in video)
+        cams[dev] = {
+            "key": "usb:" + dev,
+            "name": clean(read(base + "/product") or read(base + "/manufacturer") or f"{vid}:{pid}"),
+            "usb": f"{vid}:{pid}",
+            "on": on,
+            "node": None,
+            "isDefault": False,
+        }
+    return cams
+
+
+def usb_port_of(v4l_path):
+    """/dev/video6 -> the USB device it belongs to, e.g. 1-2.4.1.3."""
+    m = re.fullmatch(r"/dev/(video\d+)", v4l_path or "")
+    if not m:
+        return None
+    intf = os.path.basename(os.path.realpath(os.path.join(V4L, m.group(1), "device")))
+    m = re.fullmatch(r"(\d+-[\d.]+):\d+\.\d+", intf)
+    return m.group(1) if m else None
+
+
+def pipewire():
+    try:
+        out = subprocess.run(["pw-dump"], capture_output=True, timeout=5, check=False).stdout
+        objects = json.loads(out or b"[]")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return [], ""
+    nodes, default = [], ""
+    for obj in objects if isinstance(objects, list) else []:
+        if not isinstance(obj, dict):
+            continue
+        if obj.get("type") == "PipeWire:Interface:Metadata":
+            if (obj.get("props") or {}).get("metadata.name") != "default":
+                continue
+            for entry in obj.get("metadata") or []:
+                if isinstance(entry, dict) and entry.get("key") == "default.video.source":
+                    value = entry.get("value")
+                    if isinstance(value, dict):
+                        default = str(value.get("name") or "")
+        elif obj.get("type") == "PipeWire:Interface:Node":
+            props = ((obj.get("info") or {}).get("props")) or {}
+            if props.get("media.class") != "Video/Source" or not isinstance(obj.get("id"), int):
+                continue
+            nodes.append({
+                "id": obj["id"],
+                "name": str(props.get("node.name") or ""),
+                "label": clean(props.get("node.nick") or props.get("node.description") or props.get("node.name") or ""),
+                "path": str(props.get("api.v4l2.path") or ""),
+            })
+    return nodes, default
+
+
+def main():
+    cams = usb_cameras()
+    nodes, default = pipewire()
+    extra = []
+    for node in nodes:
+        is_default = bool(default) and node["name"] == default
+        port = usb_port_of(node["path"])
+        cam = cams.get(port) if port else None
+        if cam is not None:
+            # A capture card can publish more than one source; keep the first,
+            # or the default one.
+            if cam["node"] is None or is_default:
+                cam["node"], cam["isDefault"] = node["id"], is_default
+        elif node["name"]:
+            extra.append({
+                "key": "pw:" + node["name"][:120],
+                "name": node["label"] or node["name"][:NAME_MAX],
+                "usb": "",
+                "on": True,
+                "node": node["id"],
+                "isDefault": is_default,
+            })
+    cameras = sorted(list(cams.values()) + extra, key=lambda c: (c["name"].lower(), c["key"]))
+    print(json.dumps({
+        # /etc/sudoers.d is not readable by the user, so the helper stands for the install.
+        "backend": os.access(HELPER, os.X_OK),
+        "cameras": cameras,
+    }))
+
+
+if __name__ == "__main__":
+    main()

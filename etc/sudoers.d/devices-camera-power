@@ -1,0 +1,5 @@
+# Let desktop users (wheel) switch USB cameras and capture cards off and on
+# without a password. The script only writes the `authorized` attribute of USB
+# video interfaces under /sys and its own state file; the only argument it
+# accepts is a USB id (vid:pid).
+%wheel ALL=(root) NOPASSWD: /usr/local/bin/devices-camera-power

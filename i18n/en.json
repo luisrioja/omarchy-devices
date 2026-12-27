@@ -1,0 +1,18 @@
+{
+  "title": "Devices",
+  "tooltip": "Microphone and camera",
+  "hero.noCamera": "No default camera",
+  "section.microphone": "MICROPHONE",
+  "section.camera": "CAMERA",
+  "mic.none": "No microphones",
+  "camera.none": "No cameras",
+  "camera.default": "Default",
+  "camera.off": "Off · hidden from every app",
+  "camera.unavailable": "Not available yet",
+  "switch.on": "Switch on",
+  "switch.off": "Switch off for every app",
+  "hint": "Enter · make default     ← → · camera off / on",
+  "backend.missing": "To switch cameras off, run install.sh in ~/.config/omarchy/plugins/luisrioja.devices",
+  "error.off": "Could not switch %1 off. Check the install (install.sh).",
+  "error.on": "Could not switch %1 on. Check the install (install.sh)."
+}

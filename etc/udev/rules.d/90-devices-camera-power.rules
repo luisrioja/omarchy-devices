@@ -1,0 +1,4 @@
+# Keep cameras switched off from the Devices panel off when they are plugged in
+# again or the machine boots: re-apply the remembered state whenever a USB
+# video interface appears.
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_interface", ATTR{bInterfaceClass}=="0e", RUN+="/usr/local/bin/devices-camera-power apply"
