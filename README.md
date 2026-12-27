@@ -6,6 +6,22 @@ cameras or capture cards off so apps stop grabbing them.
 Open it from the webcam icon on the bar or with **SUPER + CTRL + M**
 (`omarchy-shell shell toggle luisrioja.devices`).
 
+## Install
+
+```bash
+omarchy plugin add https://github.com/luisrioja/omarchy-devices.git --enable --yes
+omarchy bar put luisrioja.devices --after omarchy.audio
+~/.config/omarchy/plugins/luisrioja.devices/install.sh   # backend for the camera switches (sudo)
+```
+
+For the hotkey, add to `~/.config/hypr/bindings.lua`:
+
+```lua
+o.bind("SUPER + CTRL + M", "Devices", { panel = "luisrioja.devices" })
+```
+
+## Keys
+
 | Key | Does |
 | --- | --- |
 | `j` / `k`, arrows | move |

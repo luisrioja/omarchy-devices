@@ -6,6 +6,7 @@
   "author": "Luis Rioja",
   "license": "MIT",
   "description": "Pick the default microphone and camera, and switch cameras or capture cards off so apps stop grabbing them",
+  "homepage": "https://github.com/luisrioja/omarchy-devices",
   "kinds": ["bar-widget"],
   "entryPoints": { "barWidget": "Panel.qml" },
   "barWidget": {
